@@ -3,6 +3,13 @@
 set -Eeuo pipefail
 trap 'echo >&2 "${BASH_SOURCE[0]}: line $LINENO: $BASH_COMMAND: exitcode $?"' ERR
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# In sandvault, take a simulator from the shared pool for as long as this
+# script runs; sv-simulator boots it and sets SV_SIMULATOR_UDID
+if [[ -n "${SV_SIMULATORS:-}" && -z "${SV_SIMULATOR_UDID:-}" ]]; then
+    exec sv-simulator run "$SCRIPT_DIR/$(basename "$0")" "$@"
+fi
+
 cd "$SCRIPT_DIR/.."
 START_TIME=$(date +%s.%N)
 
@@ -28,44 +35,41 @@ if [[ -z "$BUNDLE_ID" ]]; then
     exit 1
 fi
 
-if [[ -n "${SV_IOS_SIMULATOR_ENDPOINT:-}" ]]; then
-    # Running inside sandbox — use HTTP API instead of xcrun/open
-    ABS_APP_PATH="$(cd "$(dirname "$APP_PATH")" && pwd)/$(basename "$APP_PATH")"
-
-    echo "📦 Installing app ($BUNDLE_ID)"
-    if ! curl -sf -X POST "$SV_IOS_SIMULATOR_ENDPOINT/install" \
-        -H "Content-Type: application/json" \
-        -d "{\"app_path\":\"$ABS_APP_PATH\"}" >/dev/null; then
-        echo "❌ Failed to install app"
-        exit 1
-    fi
-
-    echo "🚀 Launching app"
-    if ! curl -sf -X POST "$SV_IOS_SIMULATOR_ENDPOINT/launch" \
-        -H "Content-Type: application/json" \
-        -d "{\"bundle_id\":\"$BUNDLE_ID\"}" >/dev/null; then
-        echo "❌ Failed to launch app"
-        exit 1
-    fi
-
-    echo "📱 App running in sandbox simulator"
-else
+if [[ -z "${SV_SIMULATORS:-}" ]]; then
     # Check if simulator is already booted, boot if needed
     SIMULATOR_STATE=$(xcrun simctl list devices | awk -v id="$DEVICE_ID" '$0 ~ id {split($0, a, /[()]/); print a[length(a)-1]}')
     if [[ "$SIMULATOR_STATE" != "Booted" ]]; then
         echo "🔄 Booting simulator (current state: $SIMULATOR_STATE)"
         xcrun simctl boot "$DEVICE_ID" 2>/dev/null || true
     fi
+fi
 
-    echo "📦 Installing app ($BUNDLE_ID)"
-    xcrun simctl install "$DEVICE_ID" "$APP_PATH"
+echo "📦 Installing app ($BUNDLE_ID)"
+xcrun simctl install "$DEVICE_ID" "$APP_PATH"
 
-    echo "🚀 Launching app"
-    xcrun simctl launch "$DEVICE_ID" "$BUNDLE_ID" "$@" >/dev/null
+echo "🚀 Launching app"
+xcrun simctl launch "$DEVICE_ID" "$BUNDLE_ID" "$@" >/dev/null
 
-    # Open Simulator app to make window visible
-    echo "📱 Opening simulator"
-    open -a Simulator
+if [[ -n "${SV_SIMULATORS:-}" ]]; then
+    # sandvault simulators have no window; use `iosef describe` to see the screen
+    echo "📱 App running in simulator $DEVICE_ID"
+else
+    # Open the simulator UI to make the window visible.
+    # Xcode 26+ ships DeviceHub.app in place of Simulator.app. Open by full
+    # path: both live inside Xcode.app, so `open -a DeviceHub` fails and
+    # `open -b com.apple.dt.Devices` only works once LaunchServices has
+    # registered the app (i.e. after it has been launched at least once).
+    XCODE_APPS="$(xcode-select -p)/../Applications"
+    if [[ -d "$XCODE_APPS/DeviceHub.app" ]]; then
+        echo "📱 Opening Device Hub"
+        open -a "$XCODE_APPS/DeviceHub.app"
+    elif [[ -d "$XCODE_APPS/Simulator.app" ]]; then
+        echo "📱 Opening Simulator"
+        open -a "$XCODE_APPS/Simulator.app"
+    else
+        echo "📱 Opening Device Hub"
+        open -b com.apple.dt.Devices
+    fi
 fi
 
 END_TIME=$(date +%s.%N)

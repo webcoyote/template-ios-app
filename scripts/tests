@@ -10,8 +10,7 @@ trap 'echo >&2 "${BASH_SOURCE[0]}: line $LINENO: $BASH_COMMAND: exitcode $?"' ER
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR/.."
 START_TIME=$(date +%s.%N)
-
-DEVICE_ID=${DEVICE_ID:-$("$SCRIPT_DIR/get-device")}
+ORIGINAL_ARGS=("$@")
 
 # Parse options
 NO_BUILD=false
@@ -56,6 +55,11 @@ if [[ "$MACOS_MODE" == true ]]; then
     # Note: "Designed for iPad" matches without needing the full "[iPad,iPhone]" string
     ARGS+=("-destination" "platform=macOS,arch=arm64,variant=Designed for iPad")
 else
+    # In sandvault, take a simulator from the shared pool for the test run;
+    # sv-simulator boots it, sets SV_SIMULATOR_UDID, and queues if all are busy
+    if [[ -n "${SV_SIMULATORS:-}" && -z "${SV_SIMULATOR_UDID:-}" && -z "${DEVICE_ID:-}" ]]; then
+        exec sv-simulator run "$SCRIPT_DIR/$(basename "$0")" "${ORIGINAL_ARGS[@]}"
+    fi
     DEVICE_ID=${DEVICE_ID:-$("$SCRIPT_DIR/get-device")}
     if [[ ${#DEVICE_ID} -eq 36 ]]; then
         # Simulator UUID
@@ -91,10 +95,14 @@ if [[ -n "${SV_SESSION_ID:-}" ]]; then
 fi
 
 PROJECT_FILE="$(fd "xcodeproj$" | head -1)"
+# Keep build products next to the project (as .gitignore expects) rather than
+# relying on Xcode's DerivedData preference, which differs between accounts
+DERIVED_DATA="$(dirname "$PROJECT_FILE")/.DerivedData"
 xcodebuild \
     "$TEST_ACTION" \
     "${ARGS[@]}" \
     -project "$PROJECT_FILE" \
+    -derivedDataPath "$DERIVED_DATA" \
     -scheme App \
     -quiet \
     -skipPackagePluginValidation \
