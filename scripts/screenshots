@@ -3,6 +3,13 @@
 set -Eeuo pipefail
 trap 'echo "${BASH_SOURCE[0]}: line $LINENO: $BASH_COMMAND: exitcode $?"' ERR
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# In sandvault, simulators are shared and handed out by sv-simulator;
+# creating or booting them directly can break other sessions' tests
+if [[ -n "${SV_SIMULATORS:-}" ]]; then
+    echo >&2 "❌ screenshots is not supported in sandvault: it creates and boots its own simulators via fastlane snapshot"
+    exit 1
+fi
 cd "$SCRIPT_DIR/../App"
 
 # Install the devices that are used in ../App/fastlane/Snapfile

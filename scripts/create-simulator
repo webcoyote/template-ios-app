@@ -3,6 +3,13 @@
 set -Eeuo pipefail
 trap 'echo >&2 "${BASH_SOURCE[0]}: line $LINENO: $BASH_COMMAND: exitcode $?"' ERR
 
+# In sandvault, simulators are shared and handed out by sv-simulator;
+# creating or booting them directly can break other sessions' tests
+if [[ -n "${SV_SIMULATORS:-}" ]]; then
+    echo >&2 "❌ create-simulator is not supported in sandvault: it would create a simulator outside sv-simulator"
+    exit 1
+fi
+
 # Script to create an iPhone simulator
 # Usage: ./scripts/create-simulator [device-type] [simulator-name]
 
@@ -18,7 +25,8 @@ if [[ -z "$LATEST_IOS_RUNTIME" ]]; then
 fi
 
 # Check if device type exists
-if ! xcrun simctl list devicetypes | grep -q "$DEVICE_TYPE"; then
+DEVICE_TYPES=$(xcrun simctl list devicetypes)
+if ! grep -qF -- "$DEVICE_TYPE" <<< "$DEVICE_TYPES"; then
     echo "❌ Error: Device type '$DEVICE_TYPE' not found"
     echo ""
     echo "Available device types:"
@@ -38,8 +46,8 @@ if [[ -n "$EXISTING_UDID" ]]; then
     echo "To boot this simulator, run:"
     echo "   xcrun simctl boot $EXISTING_UDID"
     echo ""
-    echo "To open Simulator app:"
-    echo "   open -a Simulator"
+    echo "To open Device Hub app:"
+    echo "   open -b com.apple.dt.Devices"
     exit 0
 fi
 
@@ -56,5 +64,5 @@ echo ""
 echo "To boot this simulator, run:"
 echo "   xcrun simctl boot $UDID"
 echo ""
-echo "To open Simulator app:"
-echo "   open -a Simulator"
+echo "To open Device Hub app:"
+echo "   open -b com.apple.dt.Devices"
