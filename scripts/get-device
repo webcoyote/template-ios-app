@@ -6,10 +6,14 @@ DEVICE_FACTOR="${1:-simulator}"
 
 # Only lookup if parameters not already set
 if [[ -z "${DEVICE_ID:-}" ]]; then
-    # In sandbox use a generic device since the real
-    # simulator device id won't be available in simctl
-    if [[ -n "${SV_IOS_SIMULATOR_ENDPOINT:-}" ]]; then
-        DEVICE_ID=sandbox
+    if [[ "$DEVICE_FACTOR" == "simulator" && -n "${SV_SIMULATOR_UDID:-}" ]]; then
+        # Simulator handed out by `sv-simulator run`
+        DEVICE_ID="$SV_SIMULATOR_UDID"
+    elif [[ "$DEVICE_FACTOR" == "simulator" && -n "${SV_SIMULATORS:-}" ]]; then
+        # In sandvault, simulators are shared and must not be created or
+        # booted directly; they are handed out by sv-simulator
+        echo >&2 "❌ No simulator: run this under 'sv-simulator run'"
+        exit 1
     elif [[ "$DEVICE_FACTOR" == "simulator" ]]; then
         # Simulator lookup by type
         SIMULATOR_NAME="${SIMULATOR_NAME:-iPhone 17 Pro}"

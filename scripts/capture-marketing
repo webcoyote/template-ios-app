@@ -25,7 +25,15 @@ DERIVED="App/.DerivedData/TemplateSwiftApp"
 APP_PATH="$DERIVED/Build/Products/Debug-iphonesimulator/TemplateSwiftApp.app"
 OUT_ROOT="marketing"
 
-cd "$(dirname "$0")/.."
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# In sandvault, take a simulator from the shared pool for as long as this
+# script runs; sv-simulator boots it and sets SV_SIMULATOR_UDID
+if [[ -n "${SV_SIMULATORS:-}" && -z "${SV_SIMULATOR_UDID:-}" ]]; then
+    exec sv-simulator run "$SCRIPT_DIR/$(basename "$0")" "$@"
+fi
+
+cd "$SCRIPT_DIR/.."
 
 PROJECT_FLAG=(-project "$PROJECT")
 
@@ -40,9 +48,14 @@ if [[ -n "${SV_SESSION_ID:-}" ]]; then
     EXTRA_ARGS+=('OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox')
 fi
 
-echo "==> Ensuring $SIM_NAME simulator exists and is booted"
-DEVICE_ID=$(xcrun simctl list devices available -j 2>/dev/null \
-    | python3 -c "
+if [[ -n "${SV_SIMULATORS:-}" ]]; then
+    # Simulator handed out (and already booted) by `sv-simulator run`
+    DEVICE_ID="$SV_SIMULATOR_UDID"
+    SIM_NAME="sandvault simulator $DEVICE_ID"
+else
+    echo "==> Ensuring $SIM_NAME simulator exists and is booted"
+    DEVICE_ID=$(xcrun simctl list devices available -j 2>/dev/null \
+        | python3 -c "
 import json, sys
 data = json.load(sys.stdin)
 for runtime, devices in data['devices'].items():
@@ -54,15 +67,16 @@ for runtime, devices in data['devices'].items():
             sys.exit()
 " || true)
 
-if [[ -z "${DEVICE_ID:-}" ]]; then
-    echo "ERROR: Simulator '$SIM_NAME' not found." >&2
-    echo "Available simulators:" >&2
-    xcrun simctl list devices available | grep -i iphone >&2
-    exit 1
-fi
+    if [[ -z "${DEVICE_ID:-}" ]]; then
+        echo "ERROR: Simulator '$SIM_NAME' not found." >&2
+        echo "Available simulators:" >&2
+        xcrun simctl list devices available | grep -i iphone >&2
+        exit 1
+    fi
 
-xcrun simctl boot "$DEVICE_ID" 2>/dev/null || true
-open -a Simulator --args -CurrentDeviceUDID "$DEVICE_ID" || true
+    xcrun simctl boot "$DEVICE_ID" 2>/dev/null || true
+    open -a Simulator --args -CurrentDeviceUDID "$DEVICE_ID" || true
+fi
 
 echo "==> Building $SCHEME (Debug) for $SIM_NAME"
 xcodebuild \
