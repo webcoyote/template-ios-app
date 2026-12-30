@@ -7,7 +7,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 main() {
     cd "$SCRIPT_DIR/.."
     local tool
-    for tool in direnv fswatch git-lfs; do
+    for tool in direnv fswatch git-lfs rbenv fastlane; do
         command -v "$tool" &>/dev/null || brew install "$tool"
     done
 

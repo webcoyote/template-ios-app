@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Take App Store screenshots with fastlane snapshot and build an HTML gallery
+set -Eeuo pipefail
+trap 'echo >&2 "❌ [${BASH_SOURCE[0]}:$LINENO]: $BASH_COMMAND: exit $?"' ERR
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+main() {
+    # In sandvault, simulators are shared and handed out by sv-simulator;
+    # creating or booting them directly can break other sessions' tests
+    [[ -z "${SV_SIMULATORS:-}" ]] || {
+        echo >&2 "❌ screenshots is not supported in sandvault: fastlane snapshot creates and boots its own simulators"
+        exit 1
+    }
+    cd "$SCRIPT_DIR/../App"
+
+    # Create the devices listed in fastlane/Snapfile
+    "$SCRIPT_DIR/create-simulator" "iPhone 16 Pro Max" >/dev/null
+    bundle exec fastlane snapshot
+    "$SCRIPT_DIR/generate-screenshots-html"
+    echo "✅ Assets/AppStore/Screenshots/screenshots.html"
+}
+
+{ main "$@"; exit $?; }
