@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Build the project for a physical device
+# Build for a physical device
 set -Eeuo pipefail
-trap 'echo >&2 "${BASH_SOURCE[0]}: line $LINENO: $BASH_COMMAND: exitcode $?"' ERR
+trap 'echo >&2 "❌ [${BASH_SOURCE[0]}:$LINENO]: $BASH_COMMAND: exit $?"' ERR
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR/.."
 
-DEVICE_ID=$("$SCRIPT_DIR/get-device" "device")
-export DEVICE_ID
+main() {
+    DEVICE_ID="$("$SCRIPT_DIR/get-device" device)"
+    export DEVICE_ID
+    exec "$SCRIPT_DIR/build" "$@"
+}
 
-exec "$SCRIPT_DIR/build"
+{ main "$@"; exit $?; }

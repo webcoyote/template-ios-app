@@ -1,77 +1,52 @@
 #!/usr/bin/env bash
-# Run the project without building it
+# Run the app in a simulator without building it; arguments go to the app
 set -Eeuo pipefail
-trap 'echo >&2 "${BASH_SOURCE[0]}: line $LINENO: $BASH_COMMAND: exitcode $?"' ERR
+trap 'echo >&2 "❌ [${BASH_SOURCE[0]}:$LINENO]: $BASH_COMMAND: exit $?"' ERR
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# In sandvault, take a simulator from the shared pool for as long as this
-# script runs; sv-simulator boots it and sets SV_SIMULATOR_UDID
-if [[ -n "${SV_SIMULATORS:-}" && -z "${SV_SIMULATOR_UDID:-}" ]]; then
-    exec sv-simulator run "$SCRIPT_DIR/$(basename "$0")" "$@"
-fi
-
-cd "$SCRIPT_DIR/.."
-START_TIME=$(date +%s.%N)
-
-DEVICE_ID=${DEVICE_ID:-$("$SCRIPT_DIR/get-device" "simulator")}
-
-# Find the application built for simulator
-APP_PATH=$(
-    find . -name "*.app" \
-    -path "*Debug-iphonesimulator*" \
-    -not -path "*Index*" \
-    -not -name "fastlane-Runner.app" \
-    -type d 2>/dev/null | head -1)
-if [[ ! -d "$APP_PATH" ]]; then
-    echo "❌ Could not find app built for simulator"
-    echo "   Run 'scripts/build' first to build the app"
-    exit 1
-fi
-
-# Extract bundle ID from Info.plist
-BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$APP_PATH/Info.plist" 2>/dev/null)
-if [[ -z "$BUNDLE_ID" ]]; then
-    echo "❌ Could not extract bundle ID from $APP_PATH/Info.plist"
-    exit 1
-fi
-
-if [[ -z "${SV_SIMULATORS:-}" ]]; then
-    # Check if simulator is already booted, boot if needed
-    SIMULATOR_STATE=$(xcrun simctl list devices | awk -v id="$DEVICE_ID" '$0 ~ id {split($0, a, /[()]/); print a[length(a)-1]}')
-    if [[ "$SIMULATOR_STATE" != "Booted" ]]; then
-        echo "🔄 Booting simulator (current state: $SIMULATOR_STATE)"
-        xcrun simctl boot "$DEVICE_ID" 2>/dev/null || true
+main() {
+    # In sandvault, take a simulator from the shared pool for as long as this
+    # script runs; sv-simulator boots it and sets SV_SIMULATOR_UDID
+    if [[ -n "${SV_SIMULATORS:-}" && -z "${SV_SIMULATOR_UDID:-}" ]]; then
+        exec sv-simulator run "$SCRIPT_DIR/run" "$@"
     fi
-fi
 
-echo "📦 Installing app ($BUNDLE_ID)"
-xcrun simctl install "$DEVICE_ID" "$APP_PATH"
+    DEVICE_ID="${DEVICE_ID:-$("$SCRIPT_DIR/get-device" simulator)}"
 
-echo "🚀 Launching app"
-xcrun simctl launch "$DEVICE_ID" "$BUNDLE_ID" "$@" >/dev/null
+    # The app, not the UI test runners (*-Runner.app) built beside it
+    local app_path
+    app_path="$(find "$SCRIPT_DIR/../App/.DerivedData" -name Index.noindex -prune \
+        -o -name '*.app' -path '*/Debug-iphonesimulator/*' ! -name '*-Runner.app' -print -prune \
+        2>/dev/null | head -1 || true)"
+    [[ -d "$app_path" ]] || { echo >&2 "❌ No simulator build: run scripts/build"; exit 1; }
 
-if [[ -n "${SV_SIMULATORS:-}" ]]; then
-    # sandvault simulators have no window; use `iosef describe` to see the screen
-    echo "📱 App running in simulator $DEVICE_ID"
-else
-    # Open the simulator UI to make the window visible.
-    # Xcode 26+ ships DeviceHub.app in place of Simulator.app. Open by full
-    # path: both live inside Xcode.app, so `open -a DeviceHub` fails and
-    # `open -b com.apple.dt.Devices` only works once LaunchServices has
-    # registered the app (i.e. after it has been launched at least once).
-    XCODE_APPS="$(xcode-select -p)/../Applications"
-    if [[ -d "$XCODE_APPS/DeviceHub.app" ]]; then
-        echo "📱 Opening Device Hub"
-        open -a "$XCODE_APPS/DeviceHub.app"
-    elif [[ -d "$XCODE_APPS/Simulator.app" ]]; then
-        echo "📱 Opening Simulator"
-        open -a "$XCODE_APPS/Simulator.app"
-    else
-        echo "📱 Opening Device Hub"
-        open -b com.apple.dt.Devices
+    local bundle_id
+    bundle_id="$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$app_path/Info.plist" 2>/dev/null)" \
+        || { echo >&2 "❌ No bundle ID in $app_path/Info.plist"; exit 1; }
+
+    if [[ -z "${SV_SIMULATORS:-}" ]]; then
+        xcrun simctl bootstatus "$DEVICE_ID" -b >/dev/null
     fi
-fi
+    xcrun simctl install "$DEVICE_ID" "$app_path"
+    xcrun simctl launch "$DEVICE_ID" "$bundle_id" "$@" >/dev/null
 
-END_TIME=$(date +%s.%N)
-ELAPSED_TIME=$(echo "$END_TIME - $START_TIME" | bc --mathlib | xargs printf "%.2f\n")
-echo "✅ Running in $ELAPSED_TIME seconds!"
+    if [[ -z "${SV_SIMULATORS:-}" ]]; then
+        # Show the simulator window. Xcode 26+ ships DeviceHub.app in place of
+        # Simulator.app. Open by full path: both live inside Xcode.app, so
+        # `open -a DeviceHub` fails, and `open -b com.apple.dt.Devices` only
+        # works once LaunchServices has registered the app.
+        local xcode_apps
+        xcode_apps="$(xcode-select -p)/../Applications"
+        if [[ -d "$xcode_apps/DeviceHub.app" ]]; then
+            open -a "$xcode_apps/DeviceHub.app"
+        elif [[ -d "$xcode_apps/Simulator.app" ]]; then
+            open -a "$xcode_apps/Simulator.app"
+        else
+            open -b com.apple.dt.Devices
+        fi
+    fi
+
+    echo "✅ Running $bundle_id in ${SECONDS}s"
+}
+
+{ main "$@"; exit $?; }

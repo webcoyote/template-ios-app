@@ -1,114 +1,75 @@
 #!/usr/bin/env bash
-# Test the project
-# Usage: scripts/tests [OPTIONS] [-- xcodebuild args]
-#   -f, --fast       Skip build phase (use cached build)
-#   -m, --macos      Run on macOS instead of simulator (faster for non-UI tests)
-#   -p, --parallel   Enable parallel test execution (useful for many tests)
-#   -h, --help       Show this help
+# Run the tests
 set -Eeuo pipefail
-trap 'echo >&2 "${BASH_SOURCE[0]}: line $LINENO: $BASH_COMMAND: exitcode $?"' ERR
+trap 'echo >&2 "❌ [${BASH_SOURCE[0]}:$LINENO]: $BASH_COMMAND: exit $?"' ERR
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR/.."
-START_TIME=$(date +%s.%N)
-ORIGINAL_ARGS=("$@")
 
-# Parse options
-NO_BUILD=false
-MACOS_MODE=false
-SERIAL_MODE=false
-EXTRA_ARGS=()
+USAGE="Usage: tests [OPTIONS] [--] [xcodebuild args]
+  -n, --no-build   Skip the build (test-without-building)
+  -m, --macos      Run on macOS instead of a simulator (faster for non-UI tests)
+  -s, --serial     Disable parallel testing (less overhead for small suites)
+  -h, --help       Show this help"
 
-while [[ $# -gt 0 ]]; do
-    case $1 in
-        -n|--no-build)
-            NO_BUILD=true
-            shift
-            ;;
-        -m|--macos)
-            MACOS_MODE=true
-            shift
-            ;;
-        -s|--serial)
-            SERIAL_MODE=true
-            shift
-            ;;
-        -h|--help)
-            head -7 "$0" | tail -5
-            exit 0
-            ;;
-        --)
-            shift
-            EXTRA_ARGS+=("$@")
-            break
-            ;;
-        *)
-            EXTRA_ARGS+=("$1")
-            shift
-            ;;
-    esac
-done
+main() {
+    local original_args=("$@") action=test macos=false parallel=YES extra_args=()
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -n|--no-build) action=test-without-building ;;
+            -m|--macos)    macos=true ;;
+            -s|--serial)   parallel=NO ;;
+            -h|--help)     echo "$USAGE"; exit 0 ;;
+            --)            shift; extra_args+=("$@"); break ;;
+            *)             extra_args+=("$1") ;;
+        esac
+        shift
+    done
 
-# Build destination args
-ARGS=()
-if [[ "$MACOS_MODE" == true ]]; then
-    # Use "Designed for iPad" mode which handles iOS dependencies
-    # Note: "Designed for iPad" matches without needing the full "[iPad,iPhone]" string
-    ARGS+=("-destination" "platform=macOS,arch=arm64,variant=Designed for iPad")
-else
-    # In sandvault, take a simulator from the shared pool for the test run;
-    # sv-simulator boots it, sets SV_SIMULATOR_UDID, and queues if all are busy
-    if [[ -n "${SV_SIMULATORS:-}" && -z "${SV_SIMULATOR_UDID:-}" && -z "${DEVICE_ID:-}" ]]; then
-        exec sv-simulator run "$SCRIPT_DIR/$(basename "$0")" "${ORIGINAL_ARGS[@]}"
-    fi
-    DEVICE_ID=${DEVICE_ID:-$("$SCRIPT_DIR/get-device")}
-    if [[ ${#DEVICE_ID} -eq 36 ]]; then
-        # Simulator UUID
-        ARGS+=("-destination" "platform=iOS Simulator,arch=arm64,id=$DEVICE_ID")
+    local args=(-parallel-testing-enabled "$parallel")
+    if [[ "$macos" == true ]]; then
+        # "Designed for iPad" handles iOS dependencies and matches without
+        # the full "[iPad,iPhone]" variant string
+        args+=(-destination "platform=macOS,arch=arm64,variant=Designed for iPad")
     else
-        # Physical device UDID
-        ARGS+=("-destination" "platform=iOS,id=$DEVICE_ID")
+        # In sandvault, take a simulator from the shared pool for the test run;
+        # sv-simulator boots it, sets SV_SIMULATOR_UDID, and queues if all are busy
+        if [[ -n "${SV_SIMULATORS:-}" && -z "${SV_SIMULATOR_UDID:-}" && -z "${DEVICE_ID:-}" ]]; then
+            exec sv-simulator run "$SCRIPT_DIR/tests" ${original_args[@]+"${original_args[@]}"}
+        fi
+        DEVICE_ID="${DEVICE_ID:-$("$SCRIPT_DIR/get-device" simulator)}"
+        if [[ ${#DEVICE_ID} -eq 36 ]]; then
+            # Simulator UUID
+            args+=(-destination "platform=iOS Simulator,arch=arm64,id=$DEVICE_ID")
+        else
+            # Physical device UDID
+            args+=(-destination "platform=iOS,id=$DEVICE_ID")
+        fi
     fi
-fi
 
-# Select test action
-if [[ "$NO_BUILD" == true ]]; then
-    TEST_ACTION="test-without-building"
-else
-    TEST_ACTION="test"
-fi
+    # Disable sandboxing when running inside sandvault to avoid nested sandbox-exec
+    if [[ -n "${SV_SESSION_ID:-}" ]]; then
+        export SWIFTPM_DISABLE_SANDBOX=1
+        export SWIFT_BUILD_USE_SANDBOX=0
+        # shellcheck disable=SC2016 # $(inherited) is for xcodebuild, not bash
+        args+=(
+            -IDEPackageSupportDisableManifestSandbox=1
+            -IDEPackageSupportDisablePackageSandbox=1
+            'OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox'
+        )
+    fi
 
-# Parallel testing (adds overhead for small test suites due to simulator cloning)
-if [[ "$SERIAL_MODE" == true ]]; then
-    ARGS+=("-parallel-testing-enabled" "NO")
-else
-    ARGS+=("-parallel-testing-enabled" "YES")
-fi
+    # -derivedDataPath keeps build products next to the project (as .gitignore
+    # expects) rather than relying on Xcode's preference, which differs between accounts
+    cd "$SCRIPT_DIR/../App"
+    xcodebuild "$action" \
+        "${args[@]}" \
+        -project ./*.xcodeproj \
+        -derivedDataPath .DerivedData \
+        -scheme App \
+        -quiet \
+        -skipPackagePluginValidation \
+        ${extra_args[@]+"${extra_args[@]}"}
 
-# Disable sandboxing when running inside sandvault to avoid nested sandbox-exec
-if [[ -n "${SV_SESSION_ID:-}" ]]; then
-    export SWIFTPM_DISABLE_SANDBOX=1
-    export SWIFT_BUILD_USE_SANDBOX=0
-    ARGS+=("-IDEPackageSupportDisableManifestSandbox=1")
-    ARGS+=("-IDEPackageSupportDisablePackageSandbox=1")
-    # shellcheck disable=SC2016 # Expressions don't expand in single quotes # that is intentional
-    ARGS+=('OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox')
-fi
+    echo "✅ Tests passed in ${SECONDS}s"
+}
 
-PROJECT_FILE="$(fd "xcodeproj$" | head -1)"
-# Keep build products next to the project (as .gitignore expects) rather than
-# relying on Xcode's DerivedData preference, which differs between accounts
-DERIVED_DATA="$(dirname "$PROJECT_FILE")/.DerivedData"
-xcodebuild \
-    "$TEST_ACTION" \
-    "${ARGS[@]}" \
-    -project "$PROJECT_FILE" \
-    -derivedDataPath "$DERIVED_DATA" \
-    -scheme App \
-    -quiet \
-    -skipPackagePluginValidation \
-    "${EXTRA_ARGS[@]}" \
-    "$@"
-
-END_TIME=$(date +%s.%N)
-ELAPSED_TIME=$(echo "$END_TIME - $START_TIME" | bc --mathlib | xargs printf "%.2f\n")
-echo "✅ Running in $ELAPSED_TIME seconds!"
+{ main "$@"; exit $?; }

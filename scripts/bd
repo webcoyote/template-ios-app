@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Build and run
+# Build and run on a physical device
 set -Eeuo pipefail
-trap 'echo >&2 "${BASH_SOURCE[0]}: line $LINENO: $BASH_COMMAND: exitcode $?"' ERR
+trap 'echo >&2 "❌ [${BASH_SOURCE[0]}:$LINENO]: $BASH_COMMAND: exit $?"' ERR
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Set DEVICE_ID here to avoid doing it in both build and run
-DEVICE_ID=${DEVICE_ID:-$("$SCRIPT_DIR/get-device" "device")}
-export DEVICE_ID
+main() {
+    # Look up the device once for both build and run
+    DEVICE_ID="${DEVICE_ID:-$("$SCRIPT_DIR/get-device" device)}"
+    export DEVICE_ID
+    "$SCRIPT_DIR/build-device"
+    exec "$SCRIPT_DIR/run-device"
+}
 
-"$SCRIPT_DIR/build-device" && exec "$SCRIPT_DIR/run-device"
+{ main "$@"; exit $?; }

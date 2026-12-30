@@ -1,68 +1,38 @@
 #!/usr/bin/env bash
-# Update the version number
+# Create a simulator, unless one exists, and print its UDID
+# Usage: create-simulator [device-type] [simulator-name]
 set -Eeuo pipefail
-trap 'echo >&2 "${BASH_SOURCE[0]}: line $LINENO: $BASH_COMMAND: exitcode $?"' ERR
+trap 'echo >&2 "❌ [${BASH_SOURCE[0]}:$LINENO]: $BASH_COMMAND: exit $?"' ERR
 
-# In sandvault, simulators are shared and handed out by sv-simulator;
-# creating or booting them directly can break other sessions' tests
-if [[ -n "${SV_SIMULATORS:-}" ]]; then
-    echo >&2 "❌ create-simulator is not supported in sandvault: it would create a simulator outside sv-simulator"
-    exit 1
-fi
+main() {
+    # In sandvault, simulators are shared and handed out by sv-simulator;
+    # creating or booting them directly can break other sessions' tests
+    [[ -z "${SV_SIMULATORS:-}" ]] || {
+        echo >&2 "❌ create-simulator is not supported in sandvault: it would create a simulator outside sv-simulator"
+        exit 1
+    }
 
-# Script to create an iPhone simulator
-# Usage: ./scripts/create-simulator [device-type] [simulator-name]
+    local type="${1:-iPhone 16 Pro Max}"
+    local name="${2:-$type}"
 
-# Default values
-DEVICE_TYPE="${1:-iPhone 16 Pro Max}"
-SIMULATOR_NAME="${2:-$DEVICE_TYPE}"
+    local runtime
+    runtime="$(xcrun simctl list runtimes | grep iOS | tail -1 \
+        | grep -o 'com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]*' || true)"
+    [[ -n "$runtime" ]] || { echo >&2 "❌ No iOS simulator runtime installed"; exit 1; }
 
-LATEST_IOS_RUNTIME=$(xcrun simctl list runtimes | grep "iOS" | tail -1 | grep -o 'com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]*')
+    local types
+    types="$(xcrun simctl list devicetypes)"
+    grep -qF -- "$type" <<< "$types" || {
+        echo >&2 "❌ Unknown device type '$type'; available:"
+        grep iPhone <<< "$types" >&2 || true
+        exit 1
+    }
 
-if [[ -z "$LATEST_IOS_RUNTIME" ]]; then
-    echo "❌ Error: No iOS runtime found"
-    exit 1
-fi
+    local udid
+    udid="$(xcrun simctl list devices | grep -F -- "$name" | grep -F -- "$type" \
+        | grep -oE '[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}' | head -1 || true)"
+    [[ -n "$udid" ]] || udid="$(xcrun simctl create "$name" "$type" "$runtime")"
+    echo "$udid"
+}
 
-# Check if device type exists
-DEVICE_TYPES=$(xcrun simctl list devicetypes)
-if ! grep -qF -- "$DEVICE_TYPE" <<< "$DEVICE_TYPES"; then
-    echo "❌ Error: Device type '$DEVICE_TYPE' not found"
-    echo ""
-    echo "Available device types:"
-    xcrun simctl list devicetypes | grep "iPhone"
-    exit 1
-fi
-
-# Check if a simulator with this name and device type already exists
-EXISTING_UDID=$(xcrun simctl list devices | grep "$SIMULATOR_NAME" | grep "$DEVICE_TYPE" | grep -o '[A-F0-9]\{8\}-[A-F0-9]\{4\}-[A-F0-9]\{4\}-[A-F0-9]\{4\}-[A-F0-9]\{12\}' | head -1 || true)
-
-if [[ -n "$EXISTING_UDID" ]]; then
-    echo "ℹ️  Simulator already exists with these parameters"
-    echo "   Name: $SIMULATOR_NAME"
-    echo "   Device Type: $DEVICE_TYPE"
-    echo "   UDID: $EXISTING_UDID"
-    echo ""
-    echo "To boot this simulator, run:"
-    echo "   xcrun simctl boot $EXISTING_UDID"
-    echo ""
-    echo "To open Device Hub app:"
-    echo "   open -b com.apple.dt.Devices"
-    exit 0
-fi
-
-# Create the simulator
-if ! UDID=$(xcrun simctl create "$SIMULATOR_NAME" "$DEVICE_TYPE" "$LATEST_IOS_RUNTIME") ; then
-    echo "❌ Failed to create simulator"
-    exit 1
-fi
-
-echo "✅ Simulator created successfully!"
-echo "   Name: $SIMULATOR_NAME"
-echo "   UDID: $UDID"
-echo ""
-echo "To boot this simulator, run:"
-echo "   xcrun simctl boot $UDID"
-echo ""
-echo "To open Device Hub app:"
-echo "   open -b com.apple.dt.Devices"
+{ main "$@"; exit $?; }

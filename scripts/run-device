@@ -1,46 +1,29 @@
 #!/usr/bin/env bash
-# Run the project on a physical device (P13)
+# Run the app on the physical device named in DEVICE_NAME without building it
 set -Eeuo pipefail
-trap 'echo >&2 "${BASH_SOURCE[0]}: line $LINENO: $BASH_COMMAND: exitcode $?"' ERR
+trap 'echo >&2 "❌ [${BASH_SOURCE[0]}:$LINENO]: $BASH_COMMAND: exit $?"' ERR
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR/.."
-START_TIME=$(date +%s.%N)
 
-# Ensure DEVICE_NAME set
-if [[ -z "${DEVICE_NAME:-}" ]]; then
-    echo >&2 "❌ Set DEVICE_NAME to the name of your iOS mobile device"
-    exit 1
-fi
+main() {
+    [[ -n "${DEVICE_NAME:-}" ]] || { echo >&2 "❌ Set DEVICE_NAME to the name of your iOS device"; exit 1; }
+    local device_id
+    device_id="$("$SCRIPT_DIR/get-device" device)"
 
-DEVICE_ID=$("$SCRIPT_DIR/get-device" "device")
-echo "📱 Found device: $DEVICE_NAME ($DEVICE_ID)"
+    # The app, not the UI test runners (*-Runner.app) built beside it
+    local app_path
+    app_path="$(find "$SCRIPT_DIR/../App/.DerivedData" -name Index.noindex -prune \
+        -o -name '*.app' -path '*/Debug-iphoneos/*' ! -name '*-Runner.app' -print -prune \
+        2>/dev/null | head -1 || true)"
+    [[ -d "$app_path" ]] || { echo >&2 "❌ No device build: run scripts/build-device"; exit 1; }
 
-# Find the application built for device
-APP_PATH=$(
-    find . -name "*.app" \
-    -path "*Debug-iphoneos*" \
-    -not -path "*Index*" \
-    -not -name "fastlane-Runner.app" \
-    -type d 2>/dev/null | head -1)
-if [[ ! -d "$APP_PATH" ]]; then
-    echo "❌ Could not find app built for device"
-    echo "   Run 'scripts/build' first to build the app"
-    exit 1
-fi
+    local bundle_id
+    bundle_id="$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$app_path/Info.plist" 2>/dev/null)" \
+        || { echo >&2 "❌ No bundle ID in $app_path/Info.plist"; exit 1; }
 
-# Extract bundle ID from Info.plist
-BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$APP_PATH/Info.plist" 2>/dev/null)
-if [[ -z "$BUNDLE_ID" ]]; then
-    echo "❌ Could not extract bundle ID from $APP_PATH/Info.plist"
-    exit 1
-fi
+    xcrun devicectl device install app --device "$device_id" "$app_path"
+    xcrun devicectl device process launch --device "$device_id" "$bundle_id"
 
-echo "📦 Installing app ($BUNDLE_ID)"
-xcrun devicectl device install app --device "$DEVICE_ID" "$APP_PATH"
+    echo "✅ Running $bundle_id on $DEVICE_NAME in ${SECONDS}s"
+}
 
-echo "🚀 Launching app"
-xcrun devicectl device process launch --device "$DEVICE_ID" "$BUNDLE_ID"
-
-END_TIME=$(date +%s.%N)
-ELAPSED_TIME=$(echo "$END_TIME - $START_TIME" | bc --mathlib | xargs printf "%.2f\n")
-echo "✅ Running on device in $ELAPSED_TIME seconds!"
+{ main "$@"; exit $?; }

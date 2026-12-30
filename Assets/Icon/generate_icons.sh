@@ -1,32 +1,17 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# Generate the app icon set from icon-1024.png
+set -Eeuo pipefail
+trap 'echo >&2 "❌ [${BASH_SOURCE[0]}:$LINENO]: $BASH_COMMAND: exit $?"' ERR
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# iOS and Watch Icon Generator Script
-# Generates all required icon sizes from the base 1024x1024 icon
+main() {
+    local icon="$SCRIPT_DIR/icon-1024.png"
+    local out="$SCRIPT_DIR/../../App/TemplateSwiftApp/Assets.xcassets/AppIcon.appiconset"
+    [[ -f "$icon" ]] || { echo >&2 "❌ $icon not found"; exit 1; }
+    command -v magick &>/dev/null || { echo >&2 "❌ ImageMagick required: brew install imagemagick"; exit 1; }
+    mkdir -p "$out"
 
-# Get the script directory
-SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
-
-# Check if base icon exists
-if [[ ! -f "$SCRIPT_DIR/icon-1024.png" ]]; then
-    echo "Error: icon-1024.png not found in $SCRIPT_DIR"
-    exit 1
-fi
-
-# Check if ImageMagick is installed
-if ! command -v magick &> /dev/null; then
-    echo "Error: ImageMagick is required but not installed"
-    echo "Install with: brew install imagemagick"
-    exit 1
-fi
-
-# Define output directories based on Project.swift configuration
-IOS_ASSETS_DIR="$SCRIPT_DIR/../../App/TemplateSwiftApp/Assets.xcassets/AppIcon.appiconset"
-
-# Create output directories
-mkdir -p "$IOS_ASSETS_DIR"
-
-# Create Contents.json for iOS AppIcon
-cat > "$IOS_ASSETS_DIR/Contents.json" << 'EOF'
+    cat > "$out/Contents.json" << 'EOF'
 {
   "images" : [
     {
@@ -145,45 +130,19 @@ cat > "$IOS_ASSETS_DIR/Contents.json" << 'EOF'
 }
 EOF
 
-echo "Generating iOS icons..."
+    # file:pixels for each image in Contents.json
+    local entry
+    for entry in \
+        Icon-20.png:20 Icon-20@2x.png:40 Icon-20@3x.png:60 \
+        Icon-29.png:29 Icon-29@2x.png:58 Icon-29@3x.png:87 \
+        Icon-40.png:40 Icon-40@2x.png:80 Icon-40@3x.png:120 \
+        Icon-60@2x.png:120 Icon-60@3x.png:180 \
+        Icon-76.png:76 Icon-76@2x.png:152 \
+        Icon-83.5@2x.png:167 \
+        Icon-1024.png:1024
+    do
+        magick "$icon" -resize "${entry#*:}x${entry#*:}" "$out/${entry%%:*}"
+    done
+}
 
-# iOS App Icon sizes (for iOS 12+)
-# iPhone notifications
-magick "$SCRIPT_DIR/icon-1024.png" -resize 40x40 "$IOS_ASSETS_DIR/Icon-20@2x.png"
-magick "$SCRIPT_DIR/icon-1024.png" -resize 60x60 "$IOS_ASSETS_DIR/Icon-20@3x.png"
-
-# iPhone settings
-magick "$SCRIPT_DIR/icon-1024.png" -resize 58x58 "$IOS_ASSETS_DIR/Icon-29@2x.png"
-magick "$SCRIPT_DIR/icon-1024.png" -resize 87x87 "$IOS_ASSETS_DIR/Icon-29@3x.png"
-
-# iPhone spotlight
-magick "$SCRIPT_DIR/icon-1024.png" -resize 80x80 "$IOS_ASSETS_DIR/Icon-40@2x.png"
-magick "$SCRIPT_DIR/icon-1024.png" -resize 120x120 "$IOS_ASSETS_DIR/Icon-40@3x.png"
-
-# iPhone app
-magick "$SCRIPT_DIR/icon-1024.png" -resize 120x120 "$IOS_ASSETS_DIR/Icon-60@2x.png"
-magick "$SCRIPT_DIR/icon-1024.png" -resize 180x180 "$IOS_ASSETS_DIR/Icon-60@3x.png"
-
-# iPad notifications
-magick "$SCRIPT_DIR/icon-1024.png" -resize 20x20 "$IOS_ASSETS_DIR/Icon-20.png"
-magick "$SCRIPT_DIR/icon-1024.png" -resize 40x40 "$IOS_ASSETS_DIR/Icon-20@2x.png"
-
-# iPad settings
-magick "$SCRIPT_DIR/icon-1024.png" -resize 29x29 "$IOS_ASSETS_DIR/Icon-29.png"
-magick "$SCRIPT_DIR/icon-1024.png" -resize 58x58 "$IOS_ASSETS_DIR/Icon-29@2x.png"
-
-# iPad spotlight
-magick "$SCRIPT_DIR/icon-1024.png" -resize 40x40 "$IOS_ASSETS_DIR/Icon-40.png"
-magick "$SCRIPT_DIR/icon-1024.png" -resize 80x80 "$IOS_ASSETS_DIR/Icon-40@2x.png"
-
-# iPad app
-magick "$SCRIPT_DIR/icon-1024.png" -resize 76x76 "$IOS_ASSETS_DIR/Icon-76.png"
-magick "$SCRIPT_DIR/icon-1024.png" -resize 152x152 "$IOS_ASSETS_DIR/Icon-76@2x.png"
-
-# iPad Pro app
-magick "$SCRIPT_DIR/icon-1024.png" -resize 167x167 "$IOS_ASSETS_DIR/Icon-83.5@2x.png"
-
-# App Store
-magick "$SCRIPT_DIR/icon-1024.png" -resize 1024x1024 "$IOS_ASSETS_DIR/Icon-1024.png"
-
-echo "Icon generation complete!"
+{ main "$@"; exit $?; }

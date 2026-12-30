@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
+# Install build tools
 set -Eeuo pipefail
-trap 'echo >&2 "${BASH_SOURCE[0]}: line $LINENO: $BASH_COMMAND: exitcode $?"' ERR
+trap 'echo >&2 "❌ [${BASH_SOURCE[0]}:$LINENO]: $BASH_COMMAND: exit $?"' ERR
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR/.."
 
-echo >&2 "Installing build tools ..."
-TOOLS=(direnv fswatch git-lfs)
-for tool in "${TOOLS[@]}"; do
-    command -v "$tool" &>/dev/null || brew install "$tool"
-done
+main() {
+    cd "$SCRIPT_DIR/.."
+    local tool
+    for tool in direnv fswatch git-lfs; do
+        command -v "$tool" &>/dev/null || brew install "$tool"
+    done
 
-# Install xcode, and configure so it writes derived data into the project directory.
-# It's unfortunate that this has to be set globally, but other methods didn't work.
-xcode-select -p &>/dev/null || xcode-select --install
-defaults write com.apple.dt.Xcode DerivedDataLocationStyle Custom
-defaults write com.apple.dt.Xcode IDECustomDerivedDataLocation ".DerivedData"
+    # Install Xcode tools and have Xcode write derived data into the project directory.
+    # This has to be set globally; other methods didn't work.
+    xcode-select -p &>/dev/null || xcode-select --install
+    defaults write com.apple.dt.Xcode DerivedDataLocationStyle Custom
+    defaults write com.apple.dt.Xcode IDECustomDerivedDataLocation .DerivedData
+}
+
+{ main "$@"; exit $?; }

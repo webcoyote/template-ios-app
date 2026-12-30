@@ -1,63 +1,62 @@
 #!/usr/bin/env bash
 # Build the project
 set -Eeuo pipefail
-trap 'echo >&2 "${BASH_SOURCE[0]}: line $LINENO: $BASH_COMMAND: exitcode $?"' ERR
+trap 'echo >&2 "❌ [${BASH_SOURCE[0]}:$LINENO]: $BASH_COMMAND: exit $?"' ERR
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR/.."
-START_TIME=$(date +%s.%N)
 
-# In sandvault, build for any simulator: building needs no device, and
-# the shared simulators are only handed out by sv-simulator
-if [[ -n "${SV_SIMULATORS:-}" && -z "${DEVICE_ID:-}" ]]; then
-    DEVICE_ID=generic
-fi
-DEVICE_ID=${DEVICE_ID:-$("$SCRIPT_DIR/get-device" "simulator")}
+main() {
+    cd "$SCRIPT_DIR/../App"
 
-ARGS=()
-if [[ "$DEVICE_ID" == generic ]]; then
-    ARGS+=("-destination" "generic/platform=iOS Simulator")
-    ARGS+=("CODE_SIGNING_ALLOWED=NO")
-elif [[ ${#DEVICE_ID} -eq 36 ]]; then
-    # Simulator UUID
-    ARGS+=("-destination" "platform=iOS Simulator,arch=arm64,id=$DEVICE_ID")
-    ARGS+=("CODE_SIGNING_ALLOWED=NO")
-else
-    # Physical device UDID
-    ARGS+=("-destination" "platform=iOS,id=$DEVICE_ID")
-fi
+    # In sandvault, build for any simulator: building needs no device, and
+    # the shared simulators are only handed out by sv-simulator
+    if [[ -n "${SV_SIMULATORS:-}" && -z "${DEVICE_ID:-}" ]]; then
+        DEVICE_ID=generic
+    fi
+    DEVICE_ID="${DEVICE_ID:-$("$SCRIPT_DIR/get-device" simulator)}"
 
-if [[ -z "${NO_XCSIFT:-}" ]] && command -v xcsift &>/dev/null; then
-    SIFT=(xcsift -WEq --format github-actions)
-else
-    ARGS+=("-quiet")
-    SIFT=(cat)
-fi
+    local args=()
+    if [[ "$DEVICE_ID" == generic ]]; then
+        args+=(-destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO)
+    elif [[ ${#DEVICE_ID} -eq 36 ]]; then
+        # Simulator UUID
+        args+=(-destination "platform=iOS Simulator,arch=arm64,id=$DEVICE_ID" CODE_SIGNING_ALLOWED=NO)
+    else
+        # Physical device UDID
+        args+=(-destination "platform=iOS,id=$DEVICE_ID")
+    fi
 
-# Disable sandboxing when running inside sandvault to avoid nested sandbox-exec
-if [[ -n "${SV_SESSION_ID:-}" ]]; then
-    export SWIFTPM_DISABLE_SANDBOX=1
-    export SWIFT_BUILD_USE_SANDBOX=0
-    ARGS+=("-IDEPackageSupportDisableManifestSandbox=1")
-    ARGS+=("-IDEPackageSupportDisablePackageSandbox=1")
-    # shellcheck disable=SC2016 # Expressions don't expand in single quotes # that is intentional
-    ARGS+=('OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox')
-fi
+    local sift=(cat)
+    if [[ -z "${NO_XCSIFT:-}" ]] && command -v xcsift &>/dev/null; then
+        sift=(xcsift -WEq --format github-actions)
+    else
+        args+=(-quiet)
+    fi
 
-PROJECT_FILE="$(fd "xcodeproj$" | head -1)"
-# Keep build products next to the project (as .gitignore expects) rather than
-# relying on Xcode's DerivedData preference, which differs between accounts
-DERIVED_DATA="$(dirname "$PROJECT_FILE")/.DerivedData"
-xcodebuild \
-    build \
-    "${ARGS[@]}" \
-    -project "$PROJECT_FILE" \
-    -derivedDataPath "$DERIVED_DATA" \
-    -scheme App \
-    -configuration Debug \
-    -parallelizeTargets \
-    -jobs "$(sysctl -n hw.ncpu)" \
-    |& "${SIFT[@]}"
+    # Disable sandboxing when running inside sandvault to avoid nested sandbox-exec
+    if [[ -n "${SV_SESSION_ID:-}" ]]; then
+        export SWIFTPM_DISABLE_SANDBOX=1
+        export SWIFT_BUILD_USE_SANDBOX=0
+        # shellcheck disable=SC2016 # $(inherited) is for xcodebuild, not bash
+        args+=(
+            -IDEPackageSupportDisableManifestSandbox=1
+            -IDEPackageSupportDisablePackageSandbox=1
+            'OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox'
+        )
+    fi
 
-END_TIME=$(date +%s.%N)
-ELAPSED_TIME=$(echo "$END_TIME - $START_TIME" | bc --mathlib | xargs printf "%.2f\n")
-echo "✅ Build completed in $ELAPSED_TIME seconds!"
+    # -derivedDataPath keeps build products next to the project (as .gitignore
+    # expects) rather than relying on Xcode's preference, which differs between accounts
+    xcodebuild build \
+        "${args[@]}" \
+        -project ./*.xcodeproj \
+        -derivedDataPath .DerivedData \
+        -scheme App \
+        -configuration Debug \
+        -parallelizeTargets \
+        -jobs "$(sysctl -n hw.ncpu)" \
+        2>&1 | "${sift[@]}"
+
+    echo "✅ Built in ${SECONDS}s"
+}
+
+{ main "$@"; exit $?; }

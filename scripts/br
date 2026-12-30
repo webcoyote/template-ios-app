@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
-# Build and run
+# Build and run in a simulator
 set -Eeuo pipefail
-trap 'echo >&2 "${BASH_SOURCE[0]}: line $LINENO: $BASH_COMMAND: exitcode $?"' ERR
+trap 'echo >&2 "❌ [${BASH_SOURCE[0]}:$LINENO]: $BASH_COMMAND: exit $?"' ERR
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# In sandvault, take a simulator from the shared pool for as long as this
-# script runs; sv-simulator boots it and sets SV_SIMULATOR_UDID
-if [[ -n "${SV_SIMULATORS:-}" && -z "${SV_SIMULATOR_UDID:-}" ]]; then
-    exec sv-simulator run "$SCRIPT_DIR/$(basename "$0")" "$@"
-fi
+main() {
+    # In sandvault, take a simulator from the shared pool for as long as this
+    # script runs; sv-simulator boots it and sets SV_SIMULATOR_UDID
+    if [[ -n "${SV_SIMULATORS:-}" && -z "${SV_SIMULATOR_UDID:-}" ]]; then
+        exec sv-simulator run "$SCRIPT_DIR/br" "$@"
+    fi
 
-# Set DEVICE_ID here to avoid doing it in both build and run
-DEVICE_ID=${DEVICE_ID:-$("$SCRIPT_DIR/get-device" "simulator")}
-export DEVICE_ID
+    # Look up the simulator once for both build and run
+    DEVICE_ID="${DEVICE_ID:-$("$SCRIPT_DIR/get-device" simulator)}"
+    export DEVICE_ID
+    "$SCRIPT_DIR/build"
+    exec "$SCRIPT_DIR/run"
+}
 
-"$SCRIPT_DIR/build" && exec "$SCRIPT_DIR/run"
+{ main "$@"; exit $?; }
