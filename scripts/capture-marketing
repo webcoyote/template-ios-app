@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Capture marketing screenshots: build, install in a simulator, launch the app
+# once per locale with -MarketingCapture 1, and copy the PNGs it writes in its
+# sandbox to marketing/<locale>/
+set -Eeuo pipefail
+trap 'echo >&2 "❌ [${BASH_SOURCE[0]}:$LINENO]: $BASH_COMMAND: exit $?"' ERR
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+LOCALES=(en)
+TIMEOUT=90  # seconds to wait for the app to finish a locale
+
+main() {
+    # In sandvault, take a simulator from the shared pool for as long as this
+    # script runs; sv-simulator boots it and sets SV_SIMULATOR_UDID
+    if [[ -n "${SV_SIMULATORS:-}" && -z "${SV_SIMULATOR_UDID:-}" ]]; then
+        exec sv-simulator run "$SCRIPT_DIR/capture-marketing" "$@"
+    fi
+    cd "$SCRIPT_DIR/.."
+
+    DEVICE_ID="${DEVICE_ID:-$("$SCRIPT_DIR/get-device" simulator)}"
+    export DEVICE_ID
+    [[ -n "${SV_SIMULATORS:-}" ]] || xcrun simctl bootstatus "$DEVICE_ID" -b >/dev/null
+    "$SCRIPT_DIR/build"
+
+    # The app, not the UI test runners (*-Runner.app) built beside it
+    local app_path
+    app_path="$(find App/.DerivedData -name Index.noindex -prune \
+        -o -name '*.app' -path '*/Debug-iphonesimulator/*' ! -name '*-Runner.app' -print -prune \
+        2>/dev/null | head -1 || true)"
+    [[ -d "$app_path" ]] || { echo >&2 "❌ Build produced no app in App/.DerivedData"; exit 1; }
+    local bundle_id
+    bundle_id="$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$app_path/Info.plist")"
+    xcrun simctl install "$DEVICE_ID" "$app_path"
+
+    local locale sandbox waited
+    for locale in "${LOCALES[@]}"; do
+        xcrun simctl terminate "$DEVICE_ID" "$bundle_id" 2>/dev/null || true
+        sleep 0.5
+        sandbox="$(xcrun simctl get_app_container "$DEVICE_ID" "$bundle_id" data)/Documents/marketing/$locale"
+        rm -rf "$sandbox"
+        xcrun simctl launch "$DEVICE_ID" "$bundle_id" \
+            -MarketingCapture 1 -AppleLanguages "($locale)" -AppleLocale "$locale" >/dev/null
+
+        # The app writes _done after its last screenshot
+        waited=0
+        until [[ -f "$sandbox/_done" ]]; do
+            [[ $waited -lt $TIMEOUT ]] || {
+                echo >&2 "❌ $locale: no screenshots after ${TIMEOUT}s; did the app crash?"
+                echo >&2 "   See ~/Library/Logs/DiagnosticReports or Console.app"
+                exit 1
+            }
+            sleep 1
+            waited=$((waited + 1))
+        done
+
+        rm -rf "marketing/${locale:?}"
+        mkdir -p marketing
+        cp -R "$sandbox" "marketing/$locale"
+        rm -f "marketing/$locale/_done"
+        echo "✅ marketing/$locale: $(find "marketing/$locale" -name '*.png' | wc -l | tr -d ' ') PNGs"
+    done
+
+    xcrun simctl terminate "$DEVICE_ID" "$bundle_id" 2>/dev/null || true
+}
+
+{ main "$@"; exit $?; }

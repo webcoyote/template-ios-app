@@ -27,6 +27,7 @@ run             # Run the app
 br              # Build and run the app
 watch           # Build whenever changes occur
 ide             # Open the project in xcode
+capture-marketing  # Capture marketing screenshots into marketing/
 build-device    # Build for your phone
 run-device      # Run the app on your phone
 ```
