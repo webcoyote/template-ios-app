@@ -183,7 +183,6 @@ struct SettingsView: View {
         }
     }
 
-    @MainActor
     private func requestAppReview() {
         AnalyticsManager.shared.track("rate_app_tapped")
         if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene {

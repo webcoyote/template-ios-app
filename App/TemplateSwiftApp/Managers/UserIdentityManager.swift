@@ -3,7 +3,7 @@ import UIKit
 import CoreData
 import SwiftUI
 
-class UserIdentityManager {
+final class UserIdentityManager {
     static let shared = UserIdentityManager()
 
     private let userDefaults = UserDefaults.standard

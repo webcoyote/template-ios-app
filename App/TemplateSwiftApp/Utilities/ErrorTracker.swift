@@ -8,7 +8,7 @@
 import Foundation
 import RollbarNotifier
 
-class ErrorTracker {
+nonisolated final class ErrorTracker: Sendable {
     static let shared = ErrorTracker()
 
     private init() {}

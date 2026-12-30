@@ -3,7 +3,7 @@ import Combine
 import StoreKit
 import UIKit
 
-class UsageTracker: ObservableObject {
+final class UsageTracker: ObservableObject {
     static let shared = UsageTracker()
 
     @Published var launches: Int = 0
@@ -39,16 +39,11 @@ class UsageTracker: ObservableObject {
         userDefaults.set(Date(), forKey: lastReviewRequestKey)
     }
 
-    @MainActor
     func requestReviewIfAppropriate() async {
         guard shouldRequestReview() else { return }
 
         if let scene = UIApplication.shared.connectedScenes.first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene {
-            if #available(iOS 16.0, *) {
-                AppStore.requestReview(in: scene)
-            } else {
-                SKStoreReviewController.requestReview(in: scene)
-            }
+            AppStore.requestReview(in: scene)
             recordReviewRequest()
         }
     }

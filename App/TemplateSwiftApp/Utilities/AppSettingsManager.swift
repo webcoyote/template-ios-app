@@ -34,7 +34,7 @@ enum AppearanceMode: String, CaseIterable {
     }
 }
 
-class AppSettings: ObservableObject {
+final class AppSettings: ObservableObject {
     static let shared = AppSettings()
 
     private let userDefaults = UserDefaults.standard

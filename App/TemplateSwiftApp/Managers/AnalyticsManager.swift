@@ -132,7 +132,7 @@ class MixpanelProvider: AnalyticsProvider {
 }
 
 // MARK: - Unified Analytics Manager
-class AnalyticsManager {
+final class AnalyticsManager {
     static let shared = AnalyticsManager()
 
     private var providers: [AnalyticsProvider] = []

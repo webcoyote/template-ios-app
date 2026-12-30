@@ -46,7 +46,8 @@ struct SettingsSelectionView<T: CaseIterable & Equatable & RawRepresentable>: Vi
                 }
             }
         }
-        .modifier(iOS16SheetModifier(dynamicHeight: dynamicHeight))
+        .presentationDetents([.height(dynamicHeight)])
+        .presentationDragIndicator(.visible)
     }
 }
 
@@ -63,19 +64,5 @@ struct AppearanceSelectionView: View {
             },
             displayName: { $0.displayName }
         )
-    }
-}
-
-struct iOS16SheetModifier: ViewModifier {
-    let dynamicHeight: CGFloat
-
-    func body(content: Content) -> some View {
-        if #available(iOS 16.0, *) {
-            content
-                .presentationDetents([.height(dynamicHeight)])
-                .presentationDragIndicator(.visible)
-        } else {
-            content
-        }
     }
 }
